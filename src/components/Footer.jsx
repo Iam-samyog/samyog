@@ -21,7 +21,7 @@ const Footer = () => {
     },
     {
       name: 'LinkedIn',
-      url: 'https://www.linkedin.com/in/samyog-maharjan-406588370/',
+      url: 'https://www.linkedin.com/in/samyogm/',
     },
     {
       name: 'Instagram',

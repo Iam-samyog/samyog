@@ -1,0 +1,10 @@
+# Robots.txt for https://www.samyogm.com.np
+
+User-agent: *
+Allow: /
+
+# Sitemap
+Sitemap: https://www.samyogm.com.np/sitemap.xml
+
+# Crawl-delay (optional, helps with server load)
+Crawl-delay: 1
