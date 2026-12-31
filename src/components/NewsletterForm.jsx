@@ -26,7 +26,7 @@ export default function NewsletterForm() {
       
       setMessage('Redirected to subscription page!');
       setEmail('');
-    } catch (error) {
+    } catch {
       setMessage('Something went wrong. Please try again.');
     } finally {
       setIsSubmitting(false);

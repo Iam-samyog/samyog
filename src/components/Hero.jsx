@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 
+// The focused "Ideology" script to type out
+const script = [
+  { cmd: "whoami", output: "Samyog Maharjan" },
+  { cmd: "cat ideology.txt", output: "I engineer scalable systems with a focus on clean architecture and performance." },
+  { cmd: "cat experience.txt", output: ">> Student Tech Assistant [Nov 2025 - Present]\n>> ACM Create Member [Sep 2025 - Nov 2025]" },
+  { cmd: "cat education.txt", output: "University of Texas at Arlington\nBS Computer Science (Honors) | GPA: 4.0 | Exp. May 2029" },
+];
+
 const Terminal = () => {
   const [lines, setLines] = useState([
     { text: "initialising_system...", type: "cmd" },
@@ -9,14 +17,6 @@ const Terminal = () => {
   const [currentLineIndex, setCurrentLineIndex] = useState(0);
   const [charIndex, setCharIndex] = useState(0);
   const [showCursor, setShowCursor] = useState(true);
-
-  // The focused "Ideology" script to type out
-  const script = [
-    { cmd: "whoami", output: "Samyog Maharjan" },
-    { cmd: "cat ideology.txt", output: "I engineer scalable systems with a focus on clean architecture and performance." },
-    { cmd: "cat experience.txt", output: ">> Student Tech Assistant [Nov 2025 - Present]\n>> ACM Create Member [Sep 2025 - Nov 2025]" },
-    { cmd: "cat education.txt", output: "University of Texas at Arlington\nBS Computer Science (Honors) | GPA: 4.0 | Exp. May 2029" },
-  ];
 
   // Blinking cursor effect
   useEffect(() => {
@@ -57,7 +57,7 @@ const Terminal = () => {
 
     processScript();
     return () => clearTimeout(timeout);
-  }, [charIndex, currentLineIndex, script]);
+  }, [charIndex, currentLineIndex]);
 
   // Determine what to display in the "active" typing line
   const getCurrentTypingLine = () => {

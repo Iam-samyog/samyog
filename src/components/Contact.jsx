@@ -44,13 +44,13 @@ const Contact = () => {
       form.current,
       import.meta.env.VITE_EMAILJS_PUBLIC_KEY
     )
-      .then((result) => {
+      .then(() => {
         setIsSubmitting(false);
         setSubmitStatus('success');
         setFormData({ name: '', email: '', subject: '', message: '' });
         setTimeout(() => setSubmitStatus(null), 5000);
       })
-      .catch((error) => {
+      .catch(() => {
         setIsSubmitting(false);
         setSubmitStatus('error');
         setTimeout(() => setSubmitStatus(null), 5000);
