@@ -5,11 +5,11 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { V, rng, sun } from './util';
-import { makeBaker } from './bake';
+import { gate, makeBaker } from './bake';
 import { bakeSpace, makeSky, makePuffs } from './sky';
 import { makeRocket, solidText } from './rocket';
 import { loadLand, makePad, makeSummit } from './earth';
-import { makeWorlds, makeEarth, makeAsteroids, makeGalaxy, starSpot } from './worlds';
+import { worldMakers, makeEarth, makeAsteroids, makeGalaxy, starSpot } from './worlds';
 import { makeBlackHole } from './blackhole';
 import { Sound } from './sound';
 
@@ -97,7 +97,7 @@ export class Flight {
 
   async start(onReady) {
     const fonts = Promise.all([document.fonts.load('200px "Dela Gothic One"', 'SAMYOG'), document.fonts.load('800 150px Figtree', 'SAMYOG')]).catch(() => {});
-    [this.padLand, this.summitLand] = await Promise.all([loadLand('pad', this.small), loadLand('summit', this.small), fonts]);
+    [this.padLand, this.summitLand] = await Promise.all([loadLand(this.r, 'pad'), loadLand(this.r, 'summit'), fonts]);
     if (this.ac.signal.aborted) return;
     this.build();
     const { signal } = this.ac;
@@ -107,10 +107,55 @@ export class Flight {
       this.mouse.y = (e.clientY / innerHeight) * 2 - 1;
     }, { signal, passive: true });
     this.resize();
+    // Let the driver prepare the opening view in the background before anything is drawn
+    await Promise.all([this.pad, this.rocket, this.sky, this.wisps].map((o) => this.compile(o)));
+    if (this.ac.signal.aborted) return;
     this.clock = performance.now();
     this.r.setAnimationLoop((t) => this.frame(t));
     onReady();
-    this.loadWorlds();
+    this.prepare();
+  }
+
+  // Shaders are built for where they will be drawn, so this has to match the real thing.
+  compile(o) {
+    this.r.setRenderTarget(this.warm);
+    this.scene.environment ??= this.envs[0];
+    const done = this.r.compileAsync(o, this.cam, this.scene);
+    this.r.setRenderTarget(null);
+    return done.catch(() => {});
+  }
+
+  // Draw something once, very small, so its textures and shapes are on the GPU before it is needed.
+  warmUp(o) {
+    const kids = this.scene.children, was = kids.map((k) => k.visible), culled = [];
+    kids.forEach((k) => { k.visible = k === o || !!k.isLight || k === this.key.target; });
+    o.traverse((m) => { if (m.frustumCulled) { m.frustumCulled = false; culled.push(m); } });
+    this.r.setRenderTarget(this.warm);
+    this.r.render(this.scene, this.cam);
+    this.r.setRenderTarget(null);
+    culled.forEach((m) => { m.frustumCulled = true; });
+    kids.forEach((k, i) => { k.visible = was[i]; });
+  }
+
+  // Everything past the launchpad is made ready in route order, one small job per frame.
+  prepare() {
+    const { jobs } = this;
+    const late = jobs.splice(0);
+    const warm = (o) => [gate(this.compile(o)), () => { this.warmUp(o); o.userData.done = true; }];
+    jobs.push(...[this.through, this.smoke, this.trail, this.summit, this.deck].flatMap(warm), ...late);
+    jobs.push(() => {
+      // The same sky, seen from space, for reflections
+      const box = new THREE.Scene();
+      const u = this.skyU;
+      u.uHigh.value = u.uOut.value = u.uDim.value = 1;
+      u.uTurn.value.identity();
+      this.sky.position.set(0, 0, 0);
+      box.add(this.sky);
+      this.envs[2] = this.pm.fromScene(box, 0, 0.1, 1000).texture;
+      this.scene.add(this.sky);
+      this.pm.dispose();
+    }, ...[this.earth, this.rocks, this.galaxy, this.hole].flatMap(warm));
+    this.loadWorlds(warm);
   }
 
   setSound(on) {
@@ -134,21 +179,22 @@ export class Flight {
   build() {
     const s = this.scene;
     const { small } = this;
-    this.bake = makeBaker(this.r, small);
-    const space = bakeSpace(this.r, small);
+    this.jobs = [];
+    this.warm = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: small ? 0 : 2 });
+    this.bake = makeBaker(this.r, small, this.jobs);
+    const space = bakeSpace(this.r, small, this.jobs);
     this.sky = makeSky(space);
     this.skyU = this.sky.userData.u;
     s.add(this.sky);
 
-    // Reflections: the daytime sky on the ground, the nebulae in space
-    const pm = new THREE.PMREMGenerator(this.r);
+    // Reflections: the daytime sky on the ground, then high up. Space comes later.
+    const pm = this.pm = new THREE.PMREMGenerator(this.r);
     const box = new THREE.Scene();
     box.add(this.sky);
     this.envs = [pm.fromScene(box, 0, 0.1, 1000).texture];
     this.skyU.uHigh.value = 1;
     this.envs.push(pm.fromScene(box, 0, 0.1, 1000).texture);
     this.skyU.uHigh.value = 0;
-    this.envs.push(pm.fromCubemap(space).texture);
     s.add(this.sky);
 
     this.key = new THREE.DirectionalLight('#ffd2a1', 4);
@@ -262,7 +308,7 @@ export class Flight {
     return this.sign;
   }
 
-  async loadWorlds() {
+  async loadWorlds(warm) {
     // Screenshots are large, so each one is shrunk before it goes to the GPU.
     const urls = [...this.page.querySelectorAll('[data-shot]')].map((e) => e.dataset.shot);
     const maps = await Promise.all(urls.map((url) => new Promise((ok) => {
@@ -287,13 +333,17 @@ export class Flight {
       img.src = url;
     })));
     if (this.ac.signal.aborted) return;
-    this.worlds = makeWorlds(this.bake, maps, this.small);
-    this.worlds.forEach((w, i) => {
+    this.worlds = [];
+    worldMakers(this.bake, maps, this.small).forEach((make, i) => this.jobs.push(() => {
+      const from = this.jobs.length;
+      const w = make();
       w.position.copy(WORLD_AT[i]);
+      w.visible = false;
       this.scene.add(w);
-    });
-    // Compile and upload now, so nothing stutters on the way there.
-    this.r.compileAsync(this.scene, this.cam).catch(() => {});
+      this.worlds[i] = w;
+      // Paint and warm this one before starting the next
+      this.jobs.unshift(...this.jobs.splice(from), ...warm(w));
+    }));
   }
 
   makeStars() {
@@ -335,7 +385,8 @@ export class Flight {
     this.h = this.canvas.clientHeight || innerHeight;
     this.narrow = this.w < 800;
     this.cam.aspect = this.w / this.h;
-    this.dpr = Math.min(devicePixelRatio || 1, 1.5) * this.quality;
+    // Very large windows get slightly fewer pixels each, so they cost no more than a laptop's
+    this.dpr = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(3.2e6 / (this.w * this.h))) * this.quality;
     this.r.setPixelRatio(this.dpr);
     this.r.setSize(this.w, this.h, false);
     this.fx.setPixelRatio(this.dpr);
@@ -463,7 +514,7 @@ export class Flight {
     this.key.target.position.copy(v < 0.4 ? this.c.set(2, 1, 0) : near);
     this.key.position.copy(this.key.target.position).addScaledVector(sun.value, 80);
     const env = v < 0.5 ? 0 : v < 1.35 ? 1 : 2;
-    this.scene.environment = this.envs[env];
+    this.scene.environment = this.envs[env] ?? this.envs[1];
     this.scene.environmentIntensity = [0.75, 0.75, 1.6][env];
     this.scene.fog.density = v < 0.6 ? 0.0037 : 0.0042 * (1 - out);
     this.scene.fog.color.set('#a9c6e6').lerp(this.blue ??= new THREE.Color('#7fa9dc'), smooth(v, 0.3, 0.6));
@@ -476,12 +527,12 @@ export class Flight {
     this.wisps.visible = v < 0.75;
     this.through.visible = v > 0.02 && v < 0.98;
     this.through.material.uniforms.uA.value = 0.6 * smooth(v, 0.1, 0.3);
-    this.earth.visible = v > 1.3 && v < 3.2;
+    this.earth.visible = !!this.earth.userData.done && v > 1.3 && v < 3.2;
     if (this.earth.visible) this.earth.userData.tick(t);
     this.rocks.visible = v > 1.4 && v < 6.2;
     for (const fl of this.pad.userData.flags) fl.rotation.x = Math.sin(t * 3 + fl.userData.phase) * 0.35 + 0.12;
     this.worlds?.forEach((w, k) => {
-      w.visible = Math.abs(v - (k + 2)) < 2.2 && v > 1.02;
+      w.visible = !!w.userData.done && Math.abs(v - (k + 2)) < 2.2 && v > 1.02;
       if (w.visible) w.userData.tick(t);
     });
     this.galaxy.visible = v > 4.2 && v < 6.95;
@@ -504,6 +555,8 @@ export class Flight {
     lu.uRush.value = this.still ? 0 : rush;
     lu.uT.value = this.still ? 0 : t;
     this.fx.render(dt);
+    // Work faster if the visitor is already on the way
+    for (let k = v > 0.3 ? 3 : 1; k > 0 && this.jobs.length && !this.jobs[0].wait; k--) this.jobs.shift()();
     this.adapt(dt);
     this.drawLabels(v);
     this.report(v);

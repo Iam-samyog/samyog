@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Analytics } from '@vercel/analytics/react';
 import { projects, skills, links } from './content';
 import ContactForm from './ContactForm';
+import './flight/land';
+
+// Start fetching the 3D code straight away, not after the page has rendered
+const flightCode = import('./flight/Flight');
+flightCode.catch(() => {});
 
 const STOPS = [
   { id: 'launch', label: 'Launchpad' },
@@ -32,7 +37,7 @@ export default function App() {
       console.warn('Flight unavailable:', err);
       setFlat(true);
     };
-    import('./flight/Flight')
+    flightCode
       .then(({ Flight }) => {
         if (gone) return;
         flight = new Flight({

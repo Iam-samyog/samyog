@@ -281,7 +281,8 @@ function towers(bake, small) {
   return g;
 }
 
-export const makeWorlds = (bake, images, small) => [towers(bake, small), footage(bake), pictures(bake, images), machine()];
+// In route order. Each is built only when its turn comes, to keep the frames in between smooth.
+export const worldMakers = (bake, images, small) => [() => towers(bake, small), () => footage(bake), () => pictures(bake, images), machine];
 
 export function makeAsteroids(spots) {
   const g = new THREE.Group();
