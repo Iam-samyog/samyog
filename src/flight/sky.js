@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLSL_NOISE, sun, V, rng } from './util';
+import { gate, tiles } from './bake';
 
 const SPACE = `
 varying vec3 vD;
@@ -26,15 +27,23 @@ void main(){
   gl_FragColor=vec4(c,1.);
 }`;
 
-export function bakeSpace(renderer, small) {
-  const rt = new THREE.WebGLCubeRenderTarget(small ? 768 : 1536, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+export function bakeSpace(renderer, small, queue) {
+  const rt = new THREE.WebGLCubeRenderTarget(small ? 768 : 1536, { type: THREE.HalfFloatType, minFilter: THREE.LinearMipmapLinearFilter });
   const s = new THREE.Scene();
   s.add(new THREE.Mesh(new THREE.SphereGeometry(5, 32, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide,
     vertexShader: 'varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader: SPACE,
   })));
-  new THREE.CubeCamera(0.1, 10, rt).update(renderer, s);
+  const eye = new THREE.CubeCamera(0.1, 10, rt);
+  eye.coordinateSystem = renderer.coordinateSystem;
+  eye.updateCoordinateSystem();
+  eye.updateMatrixWorld(true);
+  renderer.initRenderTarget(rt);
+  renderer.setRenderTarget(rt);
+  const built = renderer.compileAsync(s, eye.children[0]);
+  renderer.setRenderTarget(null);
+  queue.push(gate(built), ...tiles(renderer, rt, small ? 384 : 512, (f) => renderer.render(s, eye.children[f]), 6));
   return rt.texture;
 }
 

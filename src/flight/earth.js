@@ -1,32 +1,36 @@
 import * as THREE from 'three';
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { landFiles } from './land';
 import { GLSL_NOISE, V, rng } from './util';
 
 // Heights and surface maps carved by tools/mountains.c
-export async function loadLand(name, small) {
-  const [bin, img] = await Promise.all([
-    fetch(`/land/${name}.bin`).then((r) => { if (!r.ok) throw new Error(`${name} terrain: ${r.status}`); return r.arrayBuffer(); }),
-    new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(`${name} terrain map`)); i.src = `/land/${name}.webp`; }),
-  ]);
+export async function loadLand(renderer, name) {
+  const [bin, blob] = await landFiles[name];
+  const img = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
   // Six grey tiles become two textures: slope x/z, open sky, sunlight; then snow and gullies
-  const k = small ? 0.5 : 1, W = (img.width / 2) * k, H = (img.height / 3) * k;
-  const c = document.createElement('canvas');
-  c.width = W * 2; c.height = H * 3;
-  const x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(img, 0, 0, W * 2, H * 3);
-  const d = new Uint32Array(x.getImageData(0, 0, W * 2, H * 3).data.buffer);
-  const pack = (tiles) => {
-    const out = new Uint8Array(W * H * 4);
-    tiles.forEach((t, ch) => {
-      const ox = (t % 2) * W, oy = (t >> 1) * H;
-      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) out[(j * W + i) * 4 + ch] = d[(oy + j) * W * 2 + ox + i] & 255;
-    });
-    const t = new THREE.DataTexture(out, W, H);
-    t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true;
-    return t;
+  const W = img.width / 2, H = img.height / 3;
+  const sheet = new THREE.Texture(img);
+  sheet.flipY = false; sheet.generateMipmaps = false; sheet.minFilter = sheet.magFilter = THREE.NearestFilter; sheet.needsUpdate = true;
+  const cam = new THREE.Camera();
+  const pack = (list) => {
+    const pick = [0, 1, 2, 3].map((k) => (k in list ? `texture2D(uSheet,(vUv+vec2(${list[k] % 2}.,${list[k] >> 1}.))/vec2(2.,3.)).r` : '0.'));
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: { uSheet: { value: sheet } }, depthTest: false, blending: THREE.NoBlending,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
+      fragmentShader: `varying vec2 vUv; uniform sampler2D uSheet; void main(){ gl_FragColor=vec4(${pick.join(',')}); }`,
+    }));
+    quad.frustumCulled = false;
+    const t = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 8 });
+    renderer.setRenderTarget(t);
+    renderer.render(quad, cam);
+    renderer.setRenderTarget(null);
+    quad.geometry.dispose(); quad.material.dispose();
+    return t.texture;
   };
-  return { heights: new Uint16Array(bin), shape: pack([0, 1, 2, 3]), cover: pack([4, 5]) };
+  const out = { heights: new Uint16Array(bin), shape: pack([0, 1, 2, 3]), cover: pack([4, 5]) };
+  sheet.dispose(); img.close();
+  return out;
 }
 
 const LAND = `
